@@ -315,6 +315,10 @@ class TestDriftShares:
         hits = [_hit("other")] * 5 + [_hit()] * 5
         assert drift_problems(drift_shares(hits, frozenset({"c1"}), _SNAP_DATE)) == []
 
+    def test_five_hits_after_the_snapshot_do_not_warn(self) -> None:
+        hits = [_hit(published="2026-06-01")] * 5 + [_hit()] * 5
+        assert drift_problems(drift_shares(hits, frozenset({"c1"}), _SNAP_DATE)) == []
+
     def test_undated_hits_are_not_counted_as_after(self) -> None:
         hits = [_hit(published="2026-06-01")] * 3 + [_hit(published="")] * 2 + [_hit(published="soon")] * 2
         hits += [_hit()] * 3
@@ -417,7 +421,7 @@ def test_corpus_drift_summary(
     hits = [hit for gold in golden_queries for hit in plain_top10(gold["query"])]
     shares = drift_shares(hits, golden_channels, snapshot.date)
     chunks = sum(len(v) for v in index_view.chunk_seconds_by_video.values())
-    channels = len(index_view.channels) if index_view.channels is not None else 0
+    channels = len(index_view.channels) if index_view.channels is not None else "unknown"
     outside = f"{shares.outside_share:.0%}" if shares.outside_share is not None else "n/a"
     after = f"{shares.after_share:.0%}" if shares.after_share is not None else "n/a"
     print(
@@ -447,6 +451,19 @@ class TestDriftGuardFiresThroughTheRealTest:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             test_golden_query_drift(self._GOLD, lambda query: stub_hits, self._CONTEXT)
+
+    def test_a_drifted_corpus_makes_the_summary_warn_not_fail(self, capsys: pytest.CaptureFixture[str]) -> None:
+        stub_hits = [_hit("other")] * 6 + [_hit()] * 4
+        with pytest.warns(CorpusDriftWarning, match=r"^corpus drift: aggregate"):
+            test_corpus_drift_summary([self._GOLD], lambda query: stub_hits, self._CONTEXT, IndexView({"v": [0, 30]}))
+        out = capsys.readouterr().out
+        assert "corpus drift summary: 10 slots over 1 queries; outside golden channels 6 (60%)" in out
+        assert "index now 1 videos / unknown channels / 2 chunks" in out
+
+    def test_a_clean_corpus_keeps_the_summary_quiet(self) -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            test_corpus_drift_summary([self._GOLD], lambda query: [_hit()] * 10, self._CONTEXT, IndexView())
 
     def test_an_empty_top10_skips(self) -> None:
         with pytest.raises(pytest.skip.Exception, match="empty top 10"):
