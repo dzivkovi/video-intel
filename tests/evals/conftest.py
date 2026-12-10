@@ -51,7 +51,7 @@ def index_view() -> IndexView:
 
     table = db.open_table(vi.LANCEDB_TABLE)
     expected_rows = table.count_rows()
-    arrow = table.search().select(["video_id", "timestamp_seconds", "channel"]).limit(0).to_arrow()
+    arrow = table.search().select(["video_id", "timestamp_seconds", "channel", "source_file"]).limit(0).to_arrow()
     # `limit(0)` means "no limit" on lancedb 0.30.2 and returns the whole table
     # (verified: 80,297 rows == count_rows()). If a future version reinterprets
     # it as a page size, a partial projection would make the audit report
@@ -65,19 +65,24 @@ def index_view() -> IndexView:
 
     by_video: dict[str, list[int]] = {}
     channels: set[str] = set()
-    for vid, secs, channel in zip(
+    videos: set[str] = set()
+    for vid, secs, channel, source_file in zip(
         arrow.column("video_id").to_pylist(),
         arrow.column("timestamp_seconds").to_pylist(),
         arrow.column("channel").to_pylist(),
+        arrow.column("source_file").to_pylist(),
         strict=True,
     ):
         by_video.setdefault(vid, []).append(int(secs or 0))
+        # Display count only: chunks with a blank video_id all share one key in
+        # `by_video`, so count videos under the selector's own identity instead.
+        videos.add(vi._hit_video_key({"video_id": vid or "", "source_file": source_file or ""}))
         if channel:
             channels.add(channel)
     # A projected-but-empty channel set is a real fact (channel data lost), not
     # the same as "no projection supplied" - IndexView keeps them apart, so pass
     # the frozenset unconditionally rather than defaulting to None.
-    return IndexView(chunk_seconds_by_video=by_video, channels=frozenset(channels))
+    return IndexView(chunk_seconds_by_video=by_video, channels=frozenset(channels), video_count=len(videos))
 
 
 def memoized_top10(retrieve: Callable[[str], Any]) -> Callable[[str], list[dict[str, Any]]]:

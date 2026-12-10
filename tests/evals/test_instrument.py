@@ -422,6 +422,7 @@ def test_corpus_drift_summary(
     shares = drift_shares(hits, golden_channels, snapshot.date)
     chunks = sum(len(v) for v in index_view.chunk_seconds_by_video.values())
     channels = len(index_view.channels) if index_view.channels is not None else "unknown"
+    videos = index_view.video_count if index_view.video_count is not None else "unknown"
     outside = f"{shares.outside_share:.0%}" if shares.outside_share is not None else "n/a"
     after = f"{shares.after_share:.0%}" if shares.after_share is not None else "n/a"
     print(
@@ -429,7 +430,7 @@ def test_corpus_drift_summary(
         f"outside golden channels {shares.outside_channels} ({outside}); "
         f"after {snapshot.date} {shares.after_snapshot} ({after}); undated {shares.undated}. "
         f"Snapshot {snapshot.videos} videos / {snapshot.channels} channels / {snapshot.chunks} chunks; "
-        f"index now {len(index_view.chunk_seconds_by_video)} videos / {channels} channels / {chunks} chunks"
+        f"index now {videos} videos / {channels} channels / {chunks} chunks"
     )
     for problem in drift_problems(shares):
         warnings.warn(problem.replace("corpus drift:", "corpus drift: aggregate", 1), CorpusDriftWarning, stacklevel=1)
@@ -455,10 +456,11 @@ class TestDriftGuardFiresThroughTheRealTest:
     def test_a_drifted_corpus_makes_the_summary_warn_not_fail(self, capsys: pytest.CaptureFixture[str]) -> None:
         stub_hits = [_hit("other")] * 6 + [_hit()] * 4
         with pytest.warns(CorpusDriftWarning, match=r"^corpus drift: aggregate"):
-            test_corpus_drift_summary([self._GOLD], lambda query: stub_hits, self._CONTEXT, IndexView({"v": [0, 30]}))
+            view = IndexView({"": [0, 30]}, video_count=2)  # two blank-id videos share one key
+            test_corpus_drift_summary([self._GOLD], lambda query: stub_hits, self._CONTEXT, view)
         out = capsys.readouterr().out
         assert "corpus drift summary: 10 slots over 1 queries; outside golden channels 6 (60%)" in out
-        assert "index now 1 videos / unknown channels / 2 chunks" in out
+        assert "index now 2 videos / unknown channels / 2 chunks" in out
 
     def test_a_clean_corpus_keeps_the_summary_quiet(self) -> None:
         with warnings.catch_warnings():

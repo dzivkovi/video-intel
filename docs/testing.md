@@ -182,7 +182,7 @@ pytest tests/evals/test_instrument.py -m live_drift -v -s
 pytest tests/evals/test_instrument.py -v
 ```
 
-"Plain top 10" is the same call `search --vector` makes: `hybrid_search` with `limit=10`, query expansion on and one chunk per video. Each query is embedded once per session and shared by the per-query test and the summary test. The summary test always reads all 25 queries, so narrowing the per-query tests with `-k` still sends 25 embeddings.
+"Plain top 10" is the same call `search --vector` makes: `hybrid_search` with `limit=10`, query expansion on and one chunk per video. Each query is embedded once per session and shared by the per-query test and the summary test. The summary test reads all 25 queries, so a `-k` selection that keeps it still sends 25 embeddings; one that deselects it (for example `-k Q01`) embeds only the selected queries.
 
 What it says and does not say:
 

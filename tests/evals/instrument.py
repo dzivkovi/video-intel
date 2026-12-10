@@ -76,10 +76,17 @@ class IndexView:
     satisfied by ANY retrieved video from an expected channel, not specifically
     by the expected video, so a dead `video_id` does not by itself make its
     channel unreachable.
+
+    `video_count` is display only (the drift summary prints it; no judgment
+    reads it): distinct videos under the selector's own identity, `video_id`
+    falling back to `source_file`. `chunk_seconds_by_video` cannot supply it,
+    because every chunk with a blank `video_id` shares one key there. `None`
+    means the caller projected no count.
     """
 
     chunk_seconds_by_video: dict[str, list[int]] = field(default_factory=dict)
     channels: frozenset[str] | None = None
+    video_count: int | None = None
 
     def has_video(self, video_id: str) -> bool:
         return video_id in self.chunk_seconds_by_video
