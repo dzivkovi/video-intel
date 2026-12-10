@@ -43,10 +43,27 @@
 #   expectation change: no dimension, threshold, range or query text was
 #   touched. `key_phrase` and `position` are documentation - the metrics score
 #   only video_id, channel and timestamp_range.
+#
+# 2026-12-09 - added the machine-readable `corpus_snapshot` mapping below
+#   (date, videos, channels, chunks). Justification: issue #220 - the corpus
+#   drift check in tests/evals/test_instrument.py needs the snapshot the set was
+#   generated against as data, and until now it existed only in the comment
+#   header above ("Generated" and "Corpus snapshot"). The values are copied from
+#   that header unchanged.
+#
+#   This is a header-only addition, not a recalibration: no query, expected
+#   hit, dimension, threshold or range was touched, and nothing the metrics
+#   score reads the new field. The recalibration issue #220 describes (its
+#   Phase 2) has NOT happened; when it does it gets its own entry here.
 # ---------------------------------------------------------------------------
 
 version: 1
 snapshot_date: 2026-04-19
+corpus_snapshot:
+  date: 2026-04-19
+  videos: 488
+  channels: 7
+  chunks: 5294
 queries:
 
 # =============================================================================

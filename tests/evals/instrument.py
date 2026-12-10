@@ -27,6 +27,7 @@ caller supplies.
 
 from __future__ import annotations
 
+import datetime as _dt
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -310,4 +311,147 @@ def unreachable_thresholds(gold: dict[str, Any], index: IndexView, *, dedup_by_v
                 f"at most {showable} videos returned)"
             )
 
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# Corpus drift (issue #220, Phase 1). The golden set was written against a small
+# corpus on a fixed date. These helpers measure what share of a plain top 10
+# comes from channels outside the golden set's channel set, and what share was
+# published after the snapshot date. They describe the COMPOSITION of results,
+# not their relevance, and the two shares are separate, not a union. Callers
+# warn on them; nothing here ever fails a test.
+# ---------------------------------------------------------------------------
+
+
+class CorpusDriftWarning(UserWarning):
+    """A plain top 10 is mostly made of results the golden set was not written against."""
+
+
+DRIFT_TOP_K = 10
+# One half is the majority line. A share strictly greater than this warns.
+DRIFT_SHARE_THRESHOLD = 0.5
+
+
+@dataclass(frozen=True)
+class CorpusSnapshot:
+    date: _dt.date
+    videos: int
+    channels: int
+    chunks: int
+
+
+def _parse_iso_date(value: Any) -> _dt.date | None:
+    """An ISO date from the first 10 characters, or None when there is none."""
+    if isinstance(value, _dt.datetime):
+        return value.date()
+    if isinstance(value, _dt.date):
+        return value
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return _dt.date.fromisoformat(value[:10])
+    except (ValueError, TypeError):
+        return None
+
+
+def read_corpus_snapshot(data: Any) -> CorpusSnapshot:
+    """Read the `corpus_snapshot` header mapping, strictly.
+
+    A malformed header must stop the check, not produce a silent wrong share,
+    so every defect raises `ValueError` naming the field.
+    """
+    if not isinstance(data, dict) or "corpus_snapshot" not in data:
+        raise ValueError("golden dataset has no corpus_snapshot mapping")
+    snap = data["corpus_snapshot"]
+    if not isinstance(snap, dict):
+        raise ValueError(f"corpus_snapshot must be a mapping, got {type(snap).__name__}")
+
+    raw_date = snap.get("date")
+    if isinstance(raw_date, _dt.datetime):
+        raise ValueError(f"corpus_snapshot.date must be a date, got a datetime {raw_date!r}")
+    if isinstance(raw_date, _dt.date):
+        date = raw_date
+    elif isinstance(raw_date, str):
+        try:
+            date = _dt.date.fromisoformat(raw_date)
+        except ValueError:
+            raise ValueError(f"corpus_snapshot.date must be YYYY-MM-DD, got {raw_date!r}") from None
+    else:
+        raise ValueError(f"corpus_snapshot.date must be YYYY-MM-DD, got {raw_date!r}")
+
+    counts: dict[str, int] = {}
+    for name in ("videos", "channels", "chunks"):
+        value = snap.get(name)
+        # bool subclasses int, so it is rejected before the int check.
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"corpus_snapshot.{name} must be an integer, got {value!r}")
+        if value <= 0:
+            raise ValueError(f"corpus_snapshot.{name} must be positive, got {value!r}")
+        counts[name] = value
+    return CorpusSnapshot(date=date, **counts)
+
+
+def golden_channel_set(queries: list[dict[str, Any]]) -> frozenset[str]:
+    """Every channel any expected hit names. Derived, never hardcoded."""
+    return frozenset(h["channel"] for q in queries for h in q.get("expected_hits", []) if h.get("channel"))
+
+
+@dataclass(frozen=True)
+class DriftShares:
+    slots: int
+    outside_channels: int
+    after_snapshot: int
+    undated: int
+
+    @property
+    def outside_share(self) -> float | None:
+        return self.outside_channels / self.slots if self.slots else None
+
+    @property
+    def after_share(self) -> float | None:
+        return self.after_snapshot / self.slots if self.slots else None
+
+
+def drift_shares(hits: list[dict[str, Any]], golden_channels: frozenset[str], snapshot_date: _dt.date) -> DriftShares:
+    """Count outside-channel, after-snapshot and undated hits.
+
+    A hit is after the snapshot only when its `published` date is strictly
+    later than the snapshot date. An empty or unparseable `published` cannot
+    prove a hit is new, so it is undated, never after.
+    """
+    outside = after = undated = 0
+    for hit in hits:
+        if hit.get("channel") not in golden_channels:
+            outside += 1
+        published = _parse_iso_date(hit.get("published"))
+        if published is None:
+            undated += 1
+        elif published > snapshot_date:
+            after += 1
+    return DriftShares(slots=len(hits), outside_channels=outside, after_snapshot=after, undated=undated)
+
+
+def drift_problems(shares: DriftShares) -> list[str]:
+    """One message per share strictly above the threshold.
+
+    Every message starts with `corpus drift:` so one message filter selects
+    them all (for example `-W "error:corpus drift"`).
+    """
+    problems: list[str] = []
+    outside = shares.outside_share
+    if outside is not None and outside > DRIFT_SHARE_THRESHOLD:
+        problems.append(
+            f"corpus drift: {shares.outside_channels}/{shares.slots} results ({outside:.0%}) come from "
+            f"channels outside the golden set's channel set"
+        )
+    after = shares.after_share
+    if after is not None and after > DRIFT_SHARE_THRESHOLD:
+        message = (
+            f"corpus drift: {shares.after_snapshot}/{shares.slots} results ({after:.0%}) were published "
+            f"after the golden set's snapshot date"
+        )
+        if shares.undated:
+            message += f"; {shares.undated} undated, so this share is a lower bound"
+        problems.append(message)
     return problems

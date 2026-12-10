@@ -236,7 +236,8 @@ pytest tests/ -v --ignore=tests/evals
 # Run tests with coverage
 pytest --cov=scripts --cov-report=term-missing -v --ignore=tests/evals
 
-# Is the ruler intact? Free - no Voyage call. Run this before reading any N/25.
+# Is the ruler intact, and has the corpus drifted? Run before reading any N/25.
+# The drift tests embed 25 queries; add -m "not live_drift" for the free audit.
 pytest tests/evals/test_instrument.py -v
 
 # Run retrieval eval (requires pip install deepeval, VOYAGE_API_KEY, built LanceDB index)
