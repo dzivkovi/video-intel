@@ -80,6 +80,9 @@ known-first-party = ["video_intel", "gemini_common", "timestamp_utils", "corpus_
 testpaths = ["tests"]
 pythonpath = ["scripts"]
 addopts = "-v"
+markers = [
+    "live_drift: corpus drift check; sends one Voyage query embedding per golden query (issue #220)",
+]
 # Surface INFO-level log records during eval runs (-s) so the
 # query_expansion log lines from hybrid_search() are visible to humans
 # skimming pytest output. The structural JSONL file written by the eval

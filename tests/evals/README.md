@@ -49,10 +49,10 @@ writes to the repo root.
 | `golden_dataset.yaml` | 25 grounded queries, 90 timestamped expected hits across 7 channels. **Frozen contract** — edits require ADR-grade justification per ADR-0017. |
 | `metrics.py` | Four DeepEval `BaseMetric` subclasses: `RecallAtKMetric`, `MRRMetric` (non-gating), `ChannelCoverageMetric`, `TimestampPrecisionMetric`. All deterministic, no LLM judge. |
 | `_helpers.py` | `build_test_case()` — converts a gold entry + hybrid_search hits into a DeepEval `LLMTestCase`. Kept separate from `conftest.py` because pytest can't import conftest cross-package. |
-| `conftest.py` | Fixture loading the YAML once at session scope. |
+| `conftest.py` | Session fixtures: the golden YAML, the read-only `index_view` projection, and for the drift check the golden channel set plus snapshot (`golden_drift_context`) and a lazy, cached plain top 10 (`plain_top10`). |
 | `test_search_quality.py` | Parametrized pytest harness; one test per query. Gating metrics fail the test; `MRR` is informational. Runs `hybrid_search(dedup_by_video=False)` so multi-window expectations are reachable — same videos, all their windows. |
-| `instrument.py` | Ceiling math for the measurability audit: what each gating metric can achieve at best, ignoring retrieval quality. Pure functions, no deepeval and no network. |
-| `test_instrument.py` | One test per query: fails when a gating threshold is mechanically unreachable. A failure here means the RULER is broken, not the retriever. |
+| `instrument.py` | Ceiling math for the measurability audit (what each gating metric can achieve at best, ignoring retrieval quality) and the corpus drift share math. Pure functions, no deepeval and no network. |
+| `test_instrument.py` | One test per query: fails when a gating threshold is mechanically unreachable. A failure here means the RULER is broken, not the retriever. The `live_drift` tests in the same file warn (never fail) when a plain top 10 is mostly from outside the golden set's channels or period. |
 
 ## Baseline
 
@@ -70,11 +70,20 @@ different passing query, and a different instrument. See
 ## Run the measurability audit first
 
 ```bash
-pytest tests/evals/test_instrument.py -v      # free: no Voyage call
+# free: no Voyage call
+pytest tests/evals/test_instrument.py -m "not live_drift" -v
+
+# corpus drift check: one Voyage query embedding per golden query
+# (a fraction of a cent for all 25); skips without VOYAGE_API_KEY
+pytest tests/evals/test_instrument.py -m live_drift -v -s
 ```
+
+The bare `pytest tests/evals/test_instrument.py -v` runs both, so it sends the 25 query embeddings when `VOYAGE_API_KEY` is set.
 
 `test_instrument.py` asks whether each golden query's gating thresholds are
 reachable **at all** given the harness configuration and the index on disk. A
 failure there is a broken ruler mark, not a retrieval result, and any N/25 read
 without checking it can silently contain instrument defects — which is exactly
 what happened between 2026-04-19 and 2026-09-01 (issue #190).
+
+The drift tests warn when more than half of a plain top 10 (the same call `search --vector` makes) comes from channels outside the golden set's channel set, or was published after its snapshot date. That is a change in the composition of results, not a relevance verdict. They never fail on drift; `-W "error:corpus drift"` turns the warnings into failures. See [`docs/testing.md`](../../docs/testing.md) for what the check does and does not say.

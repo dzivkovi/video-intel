@@ -13,7 +13,7 @@ Last verified: 2026-09-01
 | Suite | Directory | What it guarantees | How to run |
 |-------|-----------|--------------------|------------|
 | Unit / integration | [`tests/`](../tests/) | Code correctness — parsing, idempotency, error handling, CLI flags. Runs in seconds. | `pytest tests/ --ignore=tests/evals -v` |
-| Measurability audit | [`tests/evals/test_instrument.py`](../tests/evals/test_instrument.py) | That each golden query's gating thresholds are **reachable at all**. Free — one LanceDB column scan, no Voyage call. | `pytest tests/evals/test_instrument.py -v` |
+| Measurability audit and corpus drift check | [`tests/evals/test_instrument.py`](../tests/evals/test_instrument.py) | That each golden query's gating thresholds are **reachable at all** (free: one LanceDB column scan, no Voyage call), plus a warning when a plain top 10 is mostly made of results from outside the golden set's channels or period (the `live_drift` tests: one Voyage query embedding per golden query, a fraction of a cent for all 25). | Free audit only: `pytest tests/evals/test_instrument.py -m "not live_drift" -v`. Both: `pytest tests/evals/test_instrument.py -v` |
 | Retrieval eval | [`tests/evals/test_search_quality.py`](../tests/evals/test_search_quality.py) | Retrieval **quality** against 25 frozen grounded queries. Runs Voyage API, ~1 min and a few cents. | `pytest tests/evals/test_search_quality.py -v -s` |
 | Search CLI smoke grid | [`evals/search-eval-queries.md`](../evals/search-eval-queries.md) | Human-run sanity grid for CLI features (`--preview`, `--min-similarity`, `--limit`, dedup). Prose benchmark, not pytest. | Read the file, run queries manually, score 0/1/2. |
 
@@ -136,7 +136,9 @@ than synthesis queries.
 ## Is the ruler intact? (`tests/evals/test_instrument.py`)
 
 Run this before reading any N/25. It is a separate suite from the retrieval
-eval, costs nothing (no Voyage call — one LanceDB column scan), and answers a
+eval. Its measurability tests cost nothing (no Voyage call, one LanceDB column
+scan); the corpus drift tests described below send one Voyage query embedding
+per golden query. The measurability tests answer a
 question the retrieval eval structurally cannot: **can this golden query's
 gating thresholds be reached at all**, by any retriever, given the harness
 configuration and the index actually on disk?
@@ -161,6 +163,35 @@ Because both scored exactly like retrieval failures, **the historic 1/25
 baseline was never purely a retrieval measurement.** Keep the two suites apart;
 folding an instrument defect back into the retrieval score is how this rotted
 unnoticed.
+
+### Corpus drift check (`live_drift` tests, issue #220)
+
+The golden set was written against a small corpus on a fixed date (the `corpus_snapshot` header in `golden_dataset.yaml`). The corpus has grown in channels and time since, so a low N/25 can reflect drift as well as retrieval quality. The drift tests in the same file measure, for each golden query, what share of a plain top 10 comes from channels outside the golden set's channel set (derived from every expected hit) and what share was published strictly after the snapshot date. When either share is above one half they emit a `CorpusDriftWarning`. A summary test prints one aggregate line over all 25 queries beside the snapshot counts and today's index counts.
+
+Cost and selection:
+
+```bash
+# Free measurability audit only: no Voyage call.
+pytest tests/evals/test_instrument.py -m "not live_drift" -v
+
+# Drift tests only: one Voyage query embedding per golden query
+# (a fraction of a cent for all 25). Skips without VOYAGE_API_KEY.
+pytest tests/evals/test_instrument.py -m live_drift -v -s
+
+# The bare file command runs both.
+pytest tests/evals/test_instrument.py -v
+```
+
+"Plain top 10" is the same call `search --vector` makes: `hybrid_search` with `limit=10`, query expansion on and one chunk per video. Each query is embedded once per session and shared by the per-query test and the summary test. The summary test reads all 25 queries, so a `-k` selection that keeps it still sends 25 embeddings; one that deselects it (for example `-k Q01`) embeds only the selected queries.
+
+What it says and does not say:
+
+- It measures the composition of results, not their relevance. A query can warn and still retrieve every expected video, and a newer video from an expected channel can still satisfy channel coverage.
+- The two shares are separate, not a union: 40% outside-channel plus 40% newer, on different hits, produces no warning.
+- A hit with an empty or unparseable `published` date is counted as undated, never as newer. When any hit is undated, the date message says its share is a lower bound.
+- A retrieval failure (an outage, a bad key) skips the drift tests, naming only the exception type. Run with `-rs` to see skip reasons.
+
+It is non-gating: under the normal warning policy drift never fails the suite. To turn the warnings into failures, use the message filter `pytest tests/evals/test_instrument.py -m live_drift -W "error:corpus drift"`. Every drift message starts with `corpus drift:`, so that one filter selects them all.
 
 ## Current Baseline (2026-09-02, post-#195 re-index)
 
